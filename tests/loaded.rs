@@ -145,14 +145,14 @@ fn the_finished_mod_loads_and_launches() {
     assert!(!right(true) && !right(false) && dpad(1 << 9) == 0 && dpad(0) == 0, "the arrows are the game's");
     go(0.6, 1.0, 1.0, true);
     go(1.5, 1.0, 0.0, true);
-    assert!(shown("5,200 rpm") && BOXES.load(SeqCst) > 0);
-    assert!((game().0.rpm() - 5200.0).abs() < 100.0 && !game().0.clutch());
+    assert!(shown("5,000 rpm") && BOXES.load(SeqCst) > 0);
+    assert!((game().0.rpm() - 5000.0).abs() < 100.0 && !game().0.clutch());
     assert!(right(true), "the arrow is kept");
     go(0.1, 1.0, 0.0, true);
     right(false);
     go(0.1, 1.0, 0.0, true);
-    assert!(shown("5,300 rpm"));
-    for (button, wants) in [(1 << 8, "5,200 rpm"), (1 << 8, "5,100 rpm"), (1 << 9, "5,200 rpm"), (1 << 9, "5,300 rpm"), (1 << 9, "5,400 rpm")] {
+    assert!(shown("6,000 rpm"));
+    for (button, wants) in [(1 << 8, "5,000 rpm"), (1 << 8, "4,000 rpm"), (1 << 9, "5,000 rpm"), (1 << 9, "6,000 rpm"), (1 << 9, "7,000 rpm")] {
         assert_eq!(dpad(button | 4), button, "only left and right are kept");
         go(0.1, 1.0, 0.0, true);
         dpad(0);
@@ -160,14 +160,14 @@ fn the_finished_mod_loads_and_launches() {
         assert!(shown(wants), "{wants}: {:?}", DRAWN.lock().unwrap());
     }
     go(0.5, 1.0, 0.0, true);
-    assert!((game().0.rpm() - 5400.0).abs() < 100.0);
+    assert!((game().0.rpm() - 7000.0).abs() < 100.0);
     go(1.0, 1.0, 0.0, false);
     assert!(game().0.speed > 4.0 && game().0.clutch() && DRAWN.lock().unwrap().is_empty() && !right(true));
     go(7.0, 1.0, 0.0, false);
     println!("slowest round {slowest:?}");
     assert!(slowest < Duration::from_millis(10));
     unsafe { back.shutdown.unwrap()(back.user) };
-    assert!(LOG.lock().unwrap().iter().any(|l| l.contains("launch from 5")));
+    assert!(LOG.lock().unwrap().iter().any(|l| l.contains("launch from ")));
     assert!(!LOG.lock().unwrap().iter().any(|l| l.contains("off now") || l.contains("traceback")));
-    assert!(std::fs::read_to_string(data.join("launch_control.json")).unwrap().contains("\"5400\""));
+    assert!(std::fs::read_to_string(data.join("launch_control.json")).unwrap().contains("\"7000\""));
 }

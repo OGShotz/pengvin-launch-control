@@ -1,8 +1,8 @@
 -- launch_control.luau 2.0: launch control for cars (GTA VI 1.0.2.1, offline story mode). Ours.
 --
 -- Stopped, hold the handbrake + brake + gas for a moment: it arms and locks the revs at your launch rpm.
--- D-pad right / left (or the right / left arrow key) sets that rpm, from just above idle up to the redline.
--- Hold it to go faster. Each car keeps its own. Once armed the brake can be let go.
+-- D-pad right / left (or the right / left arrow key) moves that rpm 1,000 at a time, from just
+-- above idle up to the redline. Each car keeps its own. Once armed the brake can be let go.
 -- Let go of the handbrake to launch: the clutch bites, and the gas is eased while the tyres spin, until second gear.
 -- The handbrake + gas alone (free revs) and brake + gas (burnout) work as before.
 --
@@ -10,7 +10,7 @@
 
 ---------------------------------------------------------------- settings
 local LAUNCH_SHARE = 0.55   -- a new car's launch rpm, as a share of the way from idle to redline
-local RPM_STEP = 100        -- what one press changes
+local RPM_STEP = 1000       -- what one press changes; it stops at whole thousands, just above idle and at the redline
 local ARM_SECONDS = 0.4     -- hold all three this long
 local SLIP_OK = 0.10        -- wheelspin allowed before the gas is eased (0.10 = 10%)
 local MIN_GAS = 0.35        -- the gas is never eased below this share
@@ -33,11 +33,11 @@ end
 -- The first press counts at once, holding it repeats.
 function Core.adjust(c: any, dt: number, dir: number)
     if dir ~= c.dir then
-        c.dir, c.rep = dir, 0.35
+        c.dir, c.rep = dir, 0.5
     elseif dir ~= 0 then
         c.rep -= dt
         if c.rep > 0 then return end
-        c.rep += 0.07
+        c.rep += 0.25
     end
     if dir == 0 then return end
     local now = Core.target(c)
@@ -100,7 +100,7 @@ function Core.step(c: any, dt: number, i: any): (string?, string?)
         if handbrake and brake > 0.5 and gas > 0.5 and speed < 0.6 and math.abs(i.steer) < 0.35 then
             c.hold += dt
             if c.hold >= ARM_SECONDS then
-                c.state, c.timing, c.rev, c.dir, c.rep = "armed", false, rpm, i.dir, 0.35
+                c.state, c.timing, c.rev, c.dir, c.rep = "armed", false, rpm, i.dir, 0.5
                 return "hold", "armed"
             end
         else

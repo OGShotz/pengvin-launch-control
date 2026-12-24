@@ -132,44 +132,38 @@ fn the_revs_stay_where_they_are_set() {
         let mut d = Drive::new(if pad { "set-pad" } else { "set" });
         d.sim.h().pad = pad;
         d.arm();
-        assert_eq!(d.shown().as_deref(), Some("5,200 rpm")); // 55% of the way, as before
+        assert_eq!(d.shown().as_deref(), Some("5,000 rpm")); // 55% of the way
         // What the script asks for is in the engine right after its round; the game's own part moves it a little.
-        let d2 = |want: f32, d: &mut Drive| {
+        let locked = |want: f32, d: &mut Drive| {
             for _ in 0..60 {
                 d.go(1.0 / 60.0, 1.0, 0.0, true);
                 assert!((d.rpm() - want).abs() < 100.0 && !d.sim.w().clutch() && d.sim.w().gear() == 1, "{} instead of {want}", d.rpm());
             }
         };
-        d2(5200.0, &mut d);
+        locked(5000.0, &mut d);
         assert!(d.sim.h().kept);
-        d.press(1, 0.05);
-        assert_eq!(d.shown().as_deref(), Some("5,300 rpm"));
-        d2(5300.0, &mut d);
-        d.press(-1, 0.05);
-        d.press(-1, 0.05);
-        assert_eq!(d.shown().as_deref(), Some("5,100 rpm"));
-        d.press(1, 1.05); // held: 1, and 10 more after 0.35 s
-        let far: f32 = d.shown().unwrap().replace(" rpm", "").replace(',', "").parse().unwrap();
-        assert!((6_100.0..=6_300.0).contains(&far), "{far}");
-        d.go(0.3, 1.0, 0.0, true);
-        d2(far, &mut d);
-        d.press(1, 5.0);
-        assert_eq!(d.shown().as_deref(), Some("8,800 rpm"));
-        d.go(0.4, 1.0, 0.0, true);
-        d2(RED, &mut d);
-        d.press(-1, 9.0);
-        assert_eq!(d.shown().as_deref(), Some("1,100 rpm"));
-        d.go(1.0, 1.0, 0.0, true);
-        d2(1100.0, &mut d);
-        d.press(1, 0.05);
-        assert_eq!(d.shown().as_deref(), Some("1,200 rpm"));
+        for (dir, seconds, wants, rpm) in [
+            (1, 0.05, "6,000 rpm", 6000.0),
+            (-1, 0.05, "5,000 rpm", 5000.0),
+            (-1, 0.05, "4,000 rpm", 4000.0),
+            (1, 0.9, "7,000 rpm", 7000.0), // held: one at once, two more after half a second
+            (1, 5.0, "8,800 rpm", RED),
+            (-1, 0.05, "8,000 rpm", 8000.0),
+            (-1, 5.0, "1,100 rpm", 1100.0),
+            (1, 0.05, "2,000 rpm", 2000.0),
+        ] {
+            d.press(dir, seconds);
+            assert_eq!(d.shown().as_deref(), Some(wants));
+            d.go(1.5, 1.0, 0.0, true);
+            locked(rpm, &mut d);
+        }
     }
 }
 
 #[test]
 fn it_launches_from_there() {
     let mut d = Drive::new("launch");
-    for (tries, want) in [(0, 5200.0), (20, 7200.0)] {
+    for (tries, want) in [(0, 5000.0), (2, 7000.0)] {
         d.arm();
         for _ in 0..tries {
             d.press(1, 0.05);
@@ -203,18 +197,18 @@ fn each_car_keeps_its_own_also_after_a_restart() {
     d.sim.h().car = [5, 6];
     d.sim.h().model = 78;
     d.arm();
-    assert_eq!(d.shown().as_deref(), Some("5,200 rpm"));
+    assert_eq!(d.shown().as_deref(), Some("5,000 rpm"));
     d.press(-1, 0.05);
     d.go(0.2, 0.0, 0.0, false);
     d.script.end();
     d.script = Script::new(d.sim.clone(), &d.keeps).unwrap();
     d.arm();
-    assert_eq!(d.shown().as_deref(), Some("5,100 rpm"));
+    assert_eq!(d.shown().as_deref(), Some("4,000 rpm"));
     d.go(0.2, 0.0, 0.0, false);
     d.sim.h().car = [3, 4];
     d.sim.h().model = 77;
     d.arm();
-    assert_eq!(d.shown().as_deref(), Some("5,300 rpm"));
+    assert_eq!(d.shown().as_deref(), Some("6,000 rpm"));
 }
 
 #[test]
@@ -274,7 +268,7 @@ fn brake_and_reverse() {
     d.go(1.5, 1.0, 1.0, true); // the brake stays on
     assert!(d.sim.w().gear() == 1 && !d.sim.w().clutch());
     d.go(0.5, 1.0, 1.0, false); // on the brake alone: still held
-    assert!(!d.sim.w().clutch() && (d.rpm() - 5200.0).abs() < 100.0);
+    assert!(!d.sim.w().clutch() && (d.rpm() - 5000.0).abs() < 100.0);
     d.go(1.0, 1.0, 0.0, false);
     assert!(d.sim.w().speed > 4.0 && d.rpm() > IDLE);
 }

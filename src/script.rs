@@ -2,7 +2,9 @@
 //! takes and gives is as VISE describes it (sdk/luau/vise.d.luau, MIT, Copyright 2026 letilav0).
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::thread::JoinHandle;
 
 use mlua::{Function, Lua, MultiValue, RegistryKey, Table, Value};
 
@@ -113,8 +115,16 @@ struct Shared {
     marks: Vec<Mark>,
 }
 
+/// For the thread that saves: a disk can take a tenth of a second, and the game mustn't wait for it.
+enum Save {
+    All(Vec<u8>),
+    End,
+}
+
 pub struct Script {
     lua: Lua,
+    save: Sender<Save>,
+    saver: Mutex<Option<JoinHandle<()>>>,
     shared: Arc<Mutex<Shared>>,
     engine: Arc<Mutex<Engine>>,
     game: Arc<dyn Game>,
@@ -126,7 +136,18 @@ pub struct Script {
 impl Script {
     /// `keeps` is the file with what the script remembers.
     pub fn new(game: Arc<dyn Game>, keeps: &Path) -> Result<Script, String> {
-        let s = Script { lua: Lua::new(), shared: Arc::default(), engine: Arc::default(), game, screen: Arc::new(Mutex::new((1920.0, 1080.0))), said: Vec::new(), failed: 0 };
+        let (save, saves) = channel();
+        let to = keeps.to_owned();
+        let saver = std::thread::Builder::new().name("launch saves".into()).spawn(move || {
+            let half = to.with_extension("new");
+            for s in saves {
+                match s {
+                    Save::All(b) => _ = std::fs::write(&half, b).and_then(|()| std::fs::rename(&half, &to)),
+                    Save::End => return,
+                }
+            }
+        }).map_err(|e| e.to_string())?;
+        let s = Script { lua: Lua::new(), save, saver: Mutex::new(Some(saver)), shared: Arc::default(), engine: Arc::default(), game, screen: Arc::new(Mutex::new((1920.0, 1080.0))), said: Vec::new(), failed: 0 };
         s.vise(keeps.to_owned()).and_then(|v| s.lua.globals().set("vise", v)).map_err(|e| e.to_string())?;
         s.lua.load(include_str!("launch.luau")).set_name("@launch_control").exec().map_err(|e| e.to_string())?;
         Ok(s)
@@ -172,11 +193,10 @@ impl Script {
         let kept = Arc::new(Mutex::new(kept));
         let storage = lua.create_table()?;
         f!(storage, "get", [kept = kept], move |_, k: String| Ok(lock(&kept).get(&k).and_then(|v| v.as_str().map(str::to_owned))));
-        f!(storage, "set", [kept = kept], move |_, (k, v): (String, String)| {
+        f!(storage, "set", [kept = kept, save = self.save], move |_, (k, v): (String, String)| {
             let mut all = lock(&kept);
             all.insert(k, v.into());
-            let half = keeps.with_extension("new");
-            Ok(serde_json::to_vec(&*all).is_ok_and(|b| std::fs::write(&half, b).and_then(|()| std::fs::rename(&half, &keeps)).is_ok()))
+            Ok(serde_json::to_vec(&*all).is_ok_and(|b| save.send(Save::All(b)).is_ok()))
         });
         vise.set("storage", storage)?;
 
@@ -230,7 +250,13 @@ impl Script {
         std::mem::take(&mut lock(&self.shared).marks)
     }
 
+    /// The script's last words, and everything saved.
     pub fn end(&self) {
         self.all(|s| &s.unloads).iter().for_each(|f| _ = f.call::<()>(()));
+        let _ = self.save.send(Save::End);
+        // Joined: no thread of ours may be left when the mod is unloaded.
+        if let Some(t) = lock(&self.saver).take() {
+            let _ = t.join();
+        }
     }
 }
