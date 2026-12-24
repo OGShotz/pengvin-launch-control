@@ -50,8 +50,9 @@ impl Game for Real {
         }
     }
     fn pad(&self) -> Option<Pad> {
-        let (p, told) = (self.host.input().pad_state(0)?, self.pad.load(Relaxed));
-        Some(Pad { lt: p.left_trigger, rt: p.right_trigger, lx: p.left_x, left: told & PAD_DPAD_LEFT != 0, right: told & PAD_DPAD_RIGHT != 0 })
+        let (p, told) = (self.host.input().pad_state(0), self.pad.load(Relaxed));
+        let (lt, rt, lx) = p.map_or((0.0, 0.0, 0.0), |p| (p.left_trigger, p.right_trigger, p.left_x));
+        Some(Pad { lt, rt, lx, left: told & PAD_DPAD_LEFT != 0, right: told & PAD_DPAD_RIGHT != 0 })
     }
     fn keep_arrows(&self, on: bool) {
         self.arrows.store(on, Relaxed);
