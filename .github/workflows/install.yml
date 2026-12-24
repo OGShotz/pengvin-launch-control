@@ -1,0 +1,28 @@
+name: Installer
+on:
+  push:
+    paths: [install.sh, tools/test-install.sh, .github/workflows/install.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  try:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        on: ["ubuntu:22.04", "archlinux:latest", "fedora:latest"]
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          cat > in.sh <<'IN'
+          set -e
+          if command -v apt-get; then apt-get update -q; apt-get install -yq curl
+          elif command -v pacman; then pacman -Sy --noconfirm
+          else dnf -yq install tar gzip gawk findutils shadow-utils util-linux; fi > /dev/null 2>&1
+          useradd -m player
+          ! bash install.sh || exit 1
+          su player -c 'bash tools/test-install.sh'
+          IN
+          docker run --rm -v "$PWD:/src:ro" -w /src ${{ matrix.on }} bash in.sh
