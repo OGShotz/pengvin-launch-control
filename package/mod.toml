@@ -1,0 +1,7 @@
+name = "Launch Control"
+version = "2.0.0"
+author = "OGShotz"
+description = "Locks the revs at the rpm you set, and launches when you let go of the handbrake."
+library = "liblaunchcontrol.so"
+abi = "1.2"
+enabled = false

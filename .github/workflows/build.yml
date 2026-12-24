@@ -1,0 +1,38 @@
+name: Build
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-22.04 # an older glibc, so it runs on more systems
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal && rustup default stable && rustc --version
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: linux-${{ hashFiles('Cargo.lock') }}
+      - name: Test
+        run: cargo test --release --locked -- --nocapture 2>&1 | cut -c1-240; exit ${PIPESTATUS[0]}
+      - name: Build and pack
+        run: |
+          cargo build --release --locked --lib
+          mkdir -p out/launchcontrol
+          cp target/release/liblaunchcontrol.so package/mod.toml README.md LICENSE LICENSE-Kerosene.txt out/launchcontrol/
+          strip --strip-debug out/launchcontrol/liblaunchcontrol.so
+          nm -D --defined-only out/launchcontrol/liblaunchcontrol.so | grep -w pengvin_mod_entry
+          objdump -T out/launchcontrol/liblaunchcontrol.so | grep -oE '(GLIBC|GLIBCXX|CXXABI)_[0-9.]+' | sort -Vu | awk -F_ '{ last[$1] = $0 } END { for (k in last) print last[k] }'
+          ldd out/launchcontrol/liblaunchcontrol.so
+          tar -C out --owner=0 --group=0 -czf pengvin-launch-control.tar.gz launchcontrol
+          sha256sum pengvin-launch-control.tar.gz | tee pengvin-launch-control.tar.gz.sha256; tar -tzvf pengvin-launch-control.tar.gz
+      - name: Load the packed mod as PengVIn does and launch
+        run: MOD=$PWD/out/launchcontrol cargo test --release --locked --test loaded -- --nocapture 2>&1 | cut -c1-240; exit ${PIPESTATUS[0]}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pengvin-launch-control
+          path: pengvin-launch-control.tar.gz*

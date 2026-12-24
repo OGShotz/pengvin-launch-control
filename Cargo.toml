@@ -1,0 +1,31 @@
+[package]
+name = "launchcontrol"
+version = "2.0.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+description = "Launch control with an rpm lock for GTA VI: a native mod for PengVIn on Linux, and the engine part for VISE on Windows"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = ["runner"]
+# Runs the script itself, as on Linux. VISE does that on Windows.
+runner = ["dep:mlua", "dep:serde_json"]
+
+[profile.release]
+lto = "thin"
+
+[workspace]
+members = ["pengvin-mod"]
+
+[dependencies]
+mlua = { version = "0.11", features = ["luau", "send"], optional = true }
+serde_json = { version = "1", optional = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+pengvin-mod = { path = "pengvin-mod" }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+libc = "0.2"
