@@ -6,9 +6,9 @@
 # It asks for no password and changes nothing outside your own folders.
 set -euo pipefail
 
-TAG=v2.1.0
+TAG=v2.1.1
 FILE=pengvin-launch-control.tar.gz
-SUM=ee25653817bbbecd9ecadaa166baf65707fd74610fe117d7900fa4668510c082
+SUM=e33e1fa8460bfef9266afc334029e59449a547001d1a95349947445c70a5c0c6
 FROM=${LAUNCHCONTROL_FROM:-https://github.com/OGShotz/pengvin-launch-control/releases/download/$TAG}
 
 get() { # from, to, checksum
