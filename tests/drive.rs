@@ -1,6 +1,7 @@
 //! The script and the engine part together, in the pretend game.
 mod pretend;
 use launchcontrol::engine::{BYTES, Machine};
+use launchcontrol::hook::Hook;
 use launchcontrol::script::{Game, Mark, Pad, Script};
 use pretend::{Feet, IDLE, RED, World};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -16,7 +17,7 @@ struct Hands {
     log: Vec<String>,
     notices: Vec<String>,
 }
-struct Sim(Mutex<World>, Mutex<Hands>);
+struct Sim(Mutex<World>, Mutex<Hands>, Option<Hook>);
 impl Sim {
     fn w(&self) -> MutexGuard<'_, World> {
         self.0.lock().unwrap()
@@ -39,6 +40,23 @@ impl Machine for Sim {
     fn call(&self, at: usize, args: &[u64]) -> Option<u64> {
         Some(self.w().call(at, args))
     }
+    fn hooked(&self) -> bool {
+        self.2.is_some()
+    }
+    fn seen(&self) -> Option<(usize, usize)> {
+        let gas = self.h().feet.gas;
+        self.2.as_ref()?.seen(gas)
+    }
+    fn hold(&self, gearbox: usize, engine: usize, speed: f32) {
+        if let Some(h) = &self.2 {
+            h.hold(gearbox, engine, speed);
+        }
+    }
+    fn let_go(&self) {
+        if let Some(h) = &self.2 {
+            h.let_go();
+        }
+    }
 }
 impl Game for Sim {
     fn native(&self, hash: u64, a: &[u64], out: &mut [u64; 16]) -> bool {
@@ -47,7 +65,7 @@ impl Game for Sim {
             0x6471_F11F_F69D_8A77 | 0x8F49_AC99_44BF_22DD => out[..2].copy_from_slice(&[1, 2]),
             0xE5D1_5782_9F6B_52FE => out[..2].copy_from_slice(&h.car),
             0x6DEF_2C9A_2589_560C => out[0] = h.model,
-            0x6241_EB3F_464A_92E9 => out[0] = 1,
+            0x5385_2E42_645E_00E9 => out[0] = (h.model != 99).into(), // IS_THIS_MODEL_A_CAR
             0x5ACC_207E_0494_5AEF => out[0] = self.w().speed.to_bits().into(),
             0x6A8D_A5B5_0C5D_E432 => out[0] = (a[1] == 0x65D2_4C98 && h.feet.handbrake).into(),
             0xF863_0943_0166_4992 => {}
@@ -82,9 +100,12 @@ struct Drive {
 }
 impl Drive {
     fn new(name: &str) -> Drive {
+        Drive::with(name, None)
+    }
+    fn with(name: &str, hook: Option<Hook>) -> Drive {
         let keeps = std::env::temp_dir().join(format!("launch-{name}-{}.json", std::process::id()));
         let _ = std::fs::remove_file(&keeps);
-        let sim = Arc::new(Sim(Mutex::new(World::new()), Mutex::new(Hands { car: [3, 4], model: 77, ..Default::default() })));
+        let sim = Arc::new(Sim(Mutex::new(World::new()), Mutex::new(Hands { car: [3, 4], model: 77, ..Default::default() }), hook));
         let script = Script::new(sim.clone(), &keeps).unwrap();
         Drive { sim, script, marks: Vec::new(), keeps }
     }
@@ -93,7 +114,10 @@ impl Drive {
             let feet = Feet { gas, brake, handbrake };
             self.sim.h().feet = feet;
             self.marks = self.script.round(1.0 / 60.0, (1920.0, 1080.0));
-            self.sim.w().drive(1.0 / 60.0, feet);
+            let sim = &self.sim;
+            sim.w().drive_hooked(1.0 / 60.0, feet, &mut |w, gearbox, engine, gas| {
+                sim.2.as_ref()?.update(&|at, out| w.read(at, out), &|at, what| _ = w.write(at, what), gearbox, engine, gas)
+            });
         }
     }
     fn press(&mut self, dir: i32, seconds: f32) {
@@ -128,8 +152,8 @@ impl Drop for Drive {
 
 #[test]
 fn the_revs_stay_where_they_are_set() {
-    for pad in [false, true] {
-        let mut d = Drive::new(if pad { "set-pad" } else { "set" });
+    for (name, pad, hook) in [("set", false, false), ("set-pad", true, false), ("set-hook", true, true)] {
+        let mut d = Drive::with(name, hook.then(Hook::default));
         d.sim.h().pad = pad;
         d.arm();
         assert_eq!(d.shown().as_deref(), Some("5,000 rpm")); // 55% of the way
@@ -271,4 +295,43 @@ fn brake_and_reverse() {
     assert!(!d.sim.w().clutch() && (d.rpm() - 5000.0).abs() < 100.0);
     d.go(1.0, 1.0, 0.0, false);
     assert!(d.sim.w().speed > 4.0 && d.rpm() > IDLE);
+}
+
+/// As Manual 6 does it: from inside the gearbox update, also where the game's own lookup can't be used.
+#[test]
+fn the_gearbox_update_is_enough() {
+    for broken in 0..6 {
+        let mut d = Drive::with(&format!("hook-{broken}"), Some(Hook::default()));
+        let at = d.sim.w().base + BYTES[broken].0;
+        d.sim.w().set(at, 0x90u8);
+        d.go(1.0, 0.6, 0.0, false); // a little driving, so the car is known by its gas
+        d.go(8.0, 0.0, 1.0, false);
+        d.sim.w().to_gear(1);
+        d.arm();
+        assert_eq!(d.shown().as_deref(), Some("5,000 rpm"), "{broken}: {:?}", d.sim.h().log);
+        d.press(1, 0.05);
+        d.go(0.8, 1.0, 0.0, true);
+        assert!((d.rpm() - 6000.0).abs() < 200.0 && !d.sim.w().clutch(), "{broken}: {}", d.rpm());
+        d.go(1.0, 1.0, 0.0, false);
+        assert!(d.sim.w().clutch() && d.sim.w().speed > 4.0 && d.logged("launch from") == 1, "{broken}: {}", d.sim.w().speed);
+        d.go(6.0, 1.0, 0.0, false);
+        assert!(d.sim.w().clutch());
+    }
+}
+
+#[test]
+fn a_helicopter_is_no_car() {
+    let mut d = Drive::new("heli");
+    d.sim.h().model = 99;
+    d.arm();
+    assert_eq!((d.logged("armed"), d.logged("isn't a car")), (0, 1));
+}
+
+#[test]
+fn switched_off_nothing_is_held() {
+    let mut d = Drive::with("rest", Some(Hook::default()));
+    d.arm();
+    assert!(!d.sim.w().clutch());
+    d.script.rest();
+    assert!(d.sim.w().clutch() && !d.sim.h().kept);
 }

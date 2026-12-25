@@ -18,6 +18,9 @@ static LOG: Mutex<Vec<String>> = Mutex::new(Vec::new());
 static DRAWN: Mutex<Vec<String>> = Mutex::new(Vec::new());
 static BOXES: AtomicUsize = AtomicUsize::new(0);
 static GAME: OnceLock<Mutex<(World, Feet)>> = OnceLock::new();
+static HOOK: Mutex<Option<(pengvin_mod::hooks::HookCallback, usize)>> = Mutex::new(None);
+static SWITCHES: [AtomicBool; 2] = [const { AtomicBool::new(true) }; 2];
+static ASKED: AtomicUsize = AtomicUsize::new(0);
 static HANDBRAKE: AtomicBool = AtomicBool::new(false);
 
 unsafe extern "C" fn log(_: usize, level: u8, msg: Utf8) {
@@ -40,7 +43,7 @@ unsafe extern "C" fn invoke(hash: u64, args: *const u64, n: usize, out: *mut u64
         0x6471_F11F_F69D_8A77 | 0x8F49_AC99_44BF_22DD => [1, 2],
         0xE5D1_5782_9F6B_52FE => [3, 4],
         0x6DEF_2C9A_2589_560C => [77, 0],
-        0x6241_EB3F_464A_92E9 => [1, 0],
+        0x5385_2E42_645E_00E9 => [1, 0], // IS_THIS_MODEL_A_CAR
         0x5ACC_207E_0494_5AEF => [game().0.speed.to_bits().into(), 0],
         0x6A8D_A5B5_0C5D_E432 => [(a[1] == 0x65D2_4C98 && HANDBRAKE.load(SeqCst)).into(), 0],
         0xF863_0943_0166_4992 => [0, 0],
@@ -66,6 +69,21 @@ extern "C" fn key_down(vk: u8) -> bool {
 }
 unsafe extern "C" fn pad_state(_: u32, _: *mut Pad) -> bool {
     false
+}
+#[allow(clippy::too_many_arguments)]
+unsafe extern "C" fn stage(_: usize, at: usize, want: *const u8, n: usize, before: Option<pengvin_mod::hooks::HookCallback>, after: Option<pengvin_mod::hooks::HookCallback>, user: usize, gate: *const u64) -> bool {
+    assert_eq!(at, game().0.base + 0x0519_9C60);
+    assert_eq!(unsafe { std::slice::from_raw_parts(want, n) }, [0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54]);
+    assert!(after.is_none() && gate.is_null());
+    *HOOK.lock().unwrap() = Some((before.unwrap(), user));
+    true
+}
+unsafe extern "C" fn reg_bool(_: usize, _: Utf8, _: Utf8, _: Utf8, on: bool, _: Option<pengvin_mod::config::ConfigBoolFn>, _: usize) -> u32 {
+    assert!(on);
+    ASKED.fetch_add(1, SeqCst) as u32 + 1
+}
+extern "C" fn get_bool(_: usize, id: u32) -> bool {
+    SWITCHES[id as usize - 1].load(SeqCst)
 }
 unsafe extern "C" fn rect(_: usize, x: f32, y: f32, w: f32, h: f32, _: f32, _: f32, _: f32, _: f32, _: f32) {
     assert!(x > 0.0 && y > 0.0 && w > 0.0 && h > 0.0 && x + w < 2560.0 && y + h < 1440.0);
@@ -111,6 +129,9 @@ fn the_finished_mod_loads_and_launches() {
         addr_of_mut!((*h).memory.read).write(read);
         addr_of_mut!((*h).memory.write).write(write);
         addr_of_mut!((*h).memory.call_win64).write(call);
+        addr_of_mut!((*h).hooks.stage_entry).write(stage);
+        addr_of_mut!((*h).config.register_bool).write(reg_bool);
+        addr_of_mut!((*h).config.get_bool).write(get_bool);
         addr_of_mut!((*h).input.is_key_down).write(key_down);
         addr_of_mut!((*h).input.pad_state).write(pad_state);
         let so = CString::new(own.join("liblaunchcontrol.so").to_str().unwrap()).unwrap();
@@ -135,7 +156,19 @@ fn the_finished_mod_loads_and_launches() {
             slowest = slowest.max(t.elapsed());
             DRAWN.lock().unwrap().clear();
             unsafe { draw(back.user, s) };
-            game().0.drive(1.0 / 60.0, f);
+            // The hook asks the host for memory, so the game isn't locked while it runs.
+            let (before, user) = HOOK.lock().unwrap().unwrap();
+            let mut calls = Vec::new();
+            game().0.drive_hooked(0.0, f, &mut |_, g, e, gas| { calls.push((g, e, gas)); None });
+            let mut mine = None;
+            for (i, (g, e, gas)) in calls.into_iter().enumerate() {
+                let mut r = pengvin_mod::hooks::Regs { rcx: g as u64, rbx: e as u64, ..Default::default() };
+                r.set_xmm_f32(1, gas);
+                unsafe { before(user, &mut r) };
+                assert!(i == 1 || r.xmm_f32(1) == gas);
+                if r.xmm_f32(1) != gas { mine = Some(r.xmm_f32(1)) }
+            }
+            game().0.drive_hooked(1.0 / 60.0, f, &mut |w, g, _, _| if g == w.gearbox() { mine } else { None });
         }
     };
     let shown = |what: &str| DRAWN.lock().unwrap().iter().any(|t| t == what);
@@ -164,6 +197,17 @@ fn the_finished_mod_loads_and_launches() {
     go(1.0, 1.0, 0.0, false);
     assert!(game().0.speed > 4.0 && game().0.clutch() && DRAWN.lock().unwrap().is_empty() && !right(true));
     go(7.0, 1.0, 0.0, false);
+    // switched off in the settings, in the middle of it
+    go(9.0, 0.0, 1.0, false);
+    game().0.to_gear(1);
+    go(1.5, 1.0, 1.0, true);
+    assert!(!game().0.clutch() && shown("7,000 rpm"));
+    SWITCHES[1].store(false, SeqCst);
+    go(0.1, 1.0, 1.0, true);
+    assert!(!game().0.clutch() && DRAWN.lock().unwrap().is_empty());
+    SWITCHES[0].store(false, SeqCst);
+    go(0.1, 1.0, 1.0, true);
+    assert!(game().0.clutch() && !right(true));
     println!("slowest round {slowest:?}");
     assert!(slowest < Duration::from_millis(10));
     unsafe { back.shutdown.unwrap()(back.user) };

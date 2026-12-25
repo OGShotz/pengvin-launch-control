@@ -14,6 +14,17 @@ pub trait Machine {
     fn taken(&self, _gearbox: usize) -> bool {
         false
     }
+    /// Whether the game's own gearbox update passes by here (see `hook.rs`).
+    fn hooked(&self) -> bool {
+        false
+    }
+    /// The player's gearbox and engine as that update shows them.
+    fn seen(&self) -> Option<(usize, usize)> {
+        None
+    }
+    /// From now on every such update holds this engine at that speed, until told again or let go.
+    fn hold(&self, _gearbox: usize, _engine: usize, _speed: f32) {}
+    fn let_go(&self) {}
 }
 
 pub const STAMP: u32 = 1_794_606_036;
@@ -56,12 +67,22 @@ struct Car {
     rpm: f32,
 }
 
+/// Which of [`BYTES`] are as expected.
+#[derive(Clone, Copy)]
+struct Fits {
+    lookup: bool,
+    pedal: bool,
+    stock: bool,
+}
+
 #[derive(Default)]
 pub struct Engine {
-    fits: Option<bool>,
+    fits: Option<Fits>,
     /// The car whose clutch is open, and its gearbox.
     held: Option<(Handle, usize)>,
     rounds: u32,
+    /// Closes the clutch once more in the rounds after: an update may have been under way.
+    closing: Option<(Handle, usize, u32)>,
 }
 
 fn get<const N: usize>(m: &dyn Machine, at: usize) -> Option<[u8; N]> {
@@ -85,7 +106,16 @@ fn put(m: &dyn Machine, at: usize, v: f32) -> bool {
 }
 
 impl Car {
-    fn find(m: &dyn Machine, handle: Handle) -> Option<Car> {
+    /// By the game's own lookup, or else as its gearbox update showed it.
+    fn find(m: &dyn Machine, fits: Fits, handle: Handle) -> Option<Car> {
+        let car = if fits.lookup { Car::look_up(m, handle) } else { None };
+        let mut car = car.or_else(|| m.seen().and_then(|(gearbox, engine)| Car::at(m, gearbox, engine, 0)))?;
+        if !fits.pedal {
+            car.control = 0;
+        }
+        Some(car)
+    }
+    fn look_up(m: &dyn Machine, handle: Handle) -> Option<Car> {
         #[repr(align(16))]
         struct Aligned(Handle);
         let (base, handle) = (m.base(), Aligned(handle));
@@ -97,7 +127,9 @@ impl Car {
         let part = |which: usize| place(m.call(base + which, &[id.into()])?);
         let gearbox = part(GEARBOX)? + 0x10;
         let engine = pointer(m, part(ENGINES)? + 0xF0)?;
-        let control = part(CONTROL)?;
+        Car::at(m, gearbox, engine, part(CONTROL)?)
+    }
+    fn at(m: &dyn Machine, gearbox: usize, engine: usize, control: usize) -> Option<Car> {
         let (count, first, reverse) = (int(m, gearbox + 0xD4)?, int(m, gearbox + 0xE8)?, int(m, gearbox + 0xE4)?);
         // One gear only, or none at all to feel: nothing to hold.
         if !(2..=16).contains(&count) || !(0..count).contains(&first) || !(-1..first).contains(&reverse) || get::<1>(m, gearbox + 0xF5)? != [0] {
@@ -117,6 +149,9 @@ impl Car {
     }
     /// The driver's pedal, for a moment only: it has to be asked for again.
     fn pedal(&self, m: &dyn Machine, which: u64, v: f32) {
+        if self.control == 0 {
+            return;
+        }
         let pair = [v, 0.0f32];
         m.call(m.base() + PEDAL, &[self.control as u64, which, pair.as_ptr() as u64, 1, PEDAL_MS]);
     }
@@ -150,18 +185,13 @@ impl Engine {
             self.free(m);
             return Ok("free".into());
         }
-        let fits = *self.fits.get_or_insert_with(|| {
-            BYTES.iter().all(|(at, want)| {
-                let mut b = [0; 16];
-                m.read(m.base() + at, &mut b[..want.len()]) && b[..want.len()] == **want
-            })
-        });
-        if !fits {
+        let fits = self.fits(m);
+        if !fits.stock || !(fits.lookup && fits.pedal || m.hooked()) {
             return Err("off");
         }
         let handle = words.next().and_then(handle).ok_or("none")?;
         let mut number = || words.next().and_then(|w| w.parse::<f32>().ok()).filter(|v| v.is_finite()).ok_or("none");
-        let car = Car::find(m, handle).ok_or("none")?;
+        let car = Car::find(m, fits, handle).ok_or("none")?;
         if m.taken(car.gearbox) {
             return Err("busy");
         }
@@ -178,6 +208,8 @@ impl Engine {
                 if !car.clutch(m, false) || !put(m, car.engine + 0x34, rpm / RPM) {
                     return Err("none");
                 }
+                m.hold(car.gearbox, car.engine, rpm / RPM);
+                self.closing = None;
                 // The engine turns by itself now, and the brake held at a stop would ask for reverse.
                 car.pedal(m, GAS, 0.0);
                 car.pedal(m, BRAKE, 0.0);
@@ -198,10 +230,26 @@ impl Engine {
         Ok(format!("ok {:.0} {:.0} {:.0} {}", car.idle, car.red, car.rpm, if car.gear < car.first { -1 } else { car.gear - car.first + 1 }))
     }
 
+    fn fits(&mut self, m: &dyn Machine) -> Fits {
+        *self.fits.get_or_insert_with(|| {
+            let same = |(at, want): &(usize, &[u8])| {
+                let mut b = [0; 16];
+                m.read(m.base() + at, &mut b[..want.len()]) && b[..want.len()] == **want
+            };
+            Fits { lookup: BYTES[..5].iter().all(same), pedal: same(&BYTES[5]), stock: same(&BYTES[6]) }
+        })
+    }
+
     /// Closes the clutch again, if it is still the same car.
     pub fn free(&mut self, m: &dyn Machine) {
         let Some((handle, gearbox)) = self.held.take() else { return };
-        if let Some(car) = Car::find(m, handle).filter(|c| c.gearbox == gearbox) {
+        m.let_go();
+        self.close(m, handle, gearbox);
+        self.closing = m.hooked().then_some((handle, gearbox, 3));
+    }
+    fn close(&mut self, m: &dyn Machine, handle: Handle, gearbox: usize) {
+        let fits = self.fits(m);
+        if let Some(car) = Car::find(m, fits, handle).filter(|c| c.gearbox == gearbox) {
             car.clutch(m, true);
         }
     }
@@ -213,6 +261,11 @@ impl Engine {
             if self.rounds > 3 {
                 self.free(m);
             }
+        } else if let Some((handle, gearbox, left)) = self.closing.take() {
+            if get::<1>(m, gearbox + 0x6C) == Some([1]) {
+                self.close(m, handle, gearbox);
+            }
+            self.closing = (left > 1).then_some((handle, gearbox, left - 1));
         }
     }
 }

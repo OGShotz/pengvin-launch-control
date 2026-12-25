@@ -17,6 +17,10 @@ jobs:
             ~/.cargo/registry
             target
           key: linux-${{ hashFiles('Cargo.lock') }}
+      - name: Every game function's number, against VISE's list
+        run: |
+          curl -fsSL --retry 3 -o /tmp/natives.json https://raw.githubusercontent.com/letilav0/VISE/main/profiles/natives.1.0.2.1.json
+          python3 tools/check-names.py /tmp/natives.json
       - name: Test
         run: cargo test --release --locked -- --nocapture 2>&1 | cut -c1-240; exit ${PIPESTATUS[0]}
       - name: Build and pack
@@ -25,7 +29,8 @@ jobs:
           mkdir -p out/launchcontrol
           cp target/release/liblaunchcontrol.so package/mod.toml README.md LICENSE LICENSE-Kerosene.txt out/launchcontrol/
           strip --strip-debug out/launchcontrol/liblaunchcontrol.so
-          nm -D --defined-only out/launchcontrol/liblaunchcontrol.so | grep -w pengvin_mod_entry
+          nm -D --defined-only out/launchcontrol/liblaunchcontrol.so | tee /dev/stderr | grep -w pengvin_mod_entry
+          [ "$(nm -D --defined-only out/launchcontrol/liblaunchcontrol.so | wc -l)" = 1 ]
           objdump -T out/launchcontrol/liblaunchcontrol.so | grep -oE '(GLIBC|GLIBCXX|CXXABI)_[0-9.]+' | sort -Vu | awk -F_ '{ last[$1] = $0 } END { for (k in last) print last[k] }'
           ldd out/launchcontrol/liblaunchcontrol.so
           tar -C out --owner=0 --group=0 -czf pengvin-launch-control.tar.gz launchcontrol

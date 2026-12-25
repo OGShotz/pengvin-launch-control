@@ -226,6 +226,7 @@ local function look()
     key = tostring(model)
     isCar = read("VEHICLE::IS_THIS_MODEL_A_CAR", "u64->b", model) == true
     core = Core.new(stored("rpm_"), stored("ratio_"))
+    log((if isCar then "in the car " else "in something that isn't a car: ") .. key)
 end
 
 local function best(name: string, t: number): string

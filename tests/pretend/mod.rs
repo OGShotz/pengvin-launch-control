@@ -71,6 +71,8 @@ impl World {
             [(0x78, 3.5f32), (0x84, 4.1 * 3.5), (0x58, 1.0), (0x60, 1.0)].iter().for_each(|(at, v)| w.set(b + at, *v));
             w.set(data + 0x3000 + 0xF0, (data + 0x6000) as u64);
             [(0x34, IDLE), (0x70, RED), (0x74, IDLE)].iter().for_each(|(at, v)| w.set(data + 0x6000 + at, v / RPM));
+            // another car's engine
+            [(0x34, 3000.0), (0x70, 7000.0), (0x74, 800.0)].iter().for_each(|(at, v)| w.set(data + 0x7600 + at, v / RPM));
             w.quiet();
             w
         }
@@ -133,6 +135,11 @@ impl World {
     }
     /// The game's own part of a round. It frees the engine itself while the handbrake holds the car.
     pub fn drive(&mut self, dt: f32, f: Feet) {
+        self.drive_hooked(dt, f, &mut |_, _, _, _| None);
+    }
+    /// The same, with a hook on the gearbox update: it gets the gearbox, the engine and the gas, and may change the gas.
+    /// Another car's update runs as well.
+    pub fn drive_hooked(&mut self, dt: f32, f: Feet, hook: &mut dyn FnMut(&World, usize, usize, f32) -> Option<f32>) {
         for i in 0..2 {
             let told: f32 = self.get(self.pedals + 8 * i);
             self.left[i] = if told.is_nan() { self.left[i] - dt } else { 0.055 };
@@ -142,6 +149,8 @@ impl World {
         }
         self.quiet();
         let gas = if self.left[0] > 0.0 { self.now[0] } else { f.gas };
+        assert!(hook(self, self.data + 0x7110, self.data + 0x7600, 0.35).is_none(), "the other car is left alone");
+        let gas = hook(self, self.gearbox(), self.data + 0x6000, gas).unwrap_or(gas);
         let brake = if self.left[1] > 0.0 { self.now[1] } else { f.brake };
         if self.speed < 0.3 && brake > 0.5 && gas < 0.1 {
             self.to_gear(0); // the brake at a stop asks for reverse

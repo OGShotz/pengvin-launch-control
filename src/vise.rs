@@ -150,6 +150,6 @@ pub unsafe extern "C" fn vise_plugin_init(host: *const Host, info: *mut Info) ->
     let p = Box::into_raw(Box::new(Plugin { host, game, engine: Engine::default() })).cast();
     let mut token = 0;
     let ok = unsafe { (h.subscribe)(h.ctx, Text::new("launch.engine"), order, p, &mut token) == 0 && (h.register_tick)(h.ctx, round, p, &mut token) == 0 };
-    say(if ok { "LaunchControl 2.0.0: ready to hold the revs" } else { "LaunchControl: VISE took no orders for it" });
+    say(if ok { "LaunchControl: ready to hold the revs" } else { "LaunchControl: VISE took no orders for it" });
     0
 }

@@ -86,6 +86,12 @@ fn call(lua: &Lua, game: &dyn Game, args: MultiValue) -> mlua::Result<MultiValue
     }
     let mut out = [0u64; 16];
     if !game.native(hash, &cells, &mut out) {
+        static SAID: Mutex<Vec<u64>> = Mutex::new(Vec::new());
+        let mut said = lock(&SAID);
+        if !said.contains(&hash) {
+            said.push(hash);
+            game.log(&format!("{name} can't be called here"));
+        }
         return Err(bad(format!("{name} can't be called now")));
     }
     let back = match gives {
@@ -248,6 +254,12 @@ impl Script {
         }
         lock(&self.engine).round(&*self.game);
         std::mem::take(&mut lock(&self.shared).marks)
+    }
+
+    /// Switched off: nothing is held.
+    pub fn rest(&self) {
+        lock(&self.engine).free(&*self.game);
+        self.game.keep_arrows(false);
     }
 
     /// The script's last words, and everything saved.

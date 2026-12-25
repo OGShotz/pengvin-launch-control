@@ -8,7 +8,11 @@ use pengvin_mod::input::{PAD_DPAD_LEFT, PAD_DPAD_RIGHT};
 use pengvin_mod::overlay::Overlay;
 use pengvin_mod::{Host, LogLevel, NativeMod, declare_mod};
 
+use pengvin_mod::config::ConfigId;
+use pengvin_mod::hooks::Regs;
+
 use crate::engine::{IMAGE, Machine, STAMP};
+use crate::hook::{Hook, UPDATE, UPDATE_BYTES};
 use crate::script::{Game, Mark, Pad, Script};
 
 const LEFT: u8 = 0x25;
@@ -20,6 +24,8 @@ struct Real {
     /// Left and right as the keyboard and the pad last told: what is kept from the game may not show elsewhere.
     keys: [AtomicBool; 2],
     pad: AtomicU32,
+    hook: &'static Hook,
+    on: AtomicBool,
 }
 impl Machine for Real {
     fn base(&self) -> usize {
@@ -35,6 +41,19 @@ impl Machine for Real {
     fn call(&self, at: usize, args: &[u64]) -> Option<u64> {
         // SAFETY: the game's own functions, checked by their first bytes, with what they take, on the script thread.
         unsafe { self.host.memory().call_win64(at, args) }.ok()
+    }
+    fn hooked(&self) -> bool {
+        self.on.load(Relaxed)
+    }
+    fn seen(&self) -> Option<(usize, usize)> {
+        let pad = self.host.input().pad_state(0).map_or(0.0, |p| p.right_trigger);
+        self.hook.seen(if self.host.input().is_key_down(b'W') { 1.0 } else { pad })
+    }
+    fn hold(&self, gearbox: usize, engine: usize, speed: f32) {
+        self.hook.hold(gearbox, engine, speed);
+    }
+    fn let_go(&self) {
+        self.hook.let_go();
     }
 }
 impl Game for Real {
@@ -65,7 +84,25 @@ impl Game for Real {
     }
 }
 
+/// The game's gearbox update, about to run. `user` is the [`Hook`], which stays for good.
+unsafe extern "C" fn before(user: usize, regs: *mut Regs) {
+    let _ = std::panic::catch_unwind(|| {
+        // SAFETY: PengVIn hands back what `init` gave it, and the registers of the call under way.
+        let (Some(hook), Some(regs)) = (unsafe { (user as *const (Hook, Host)).as_ref() }, unsafe { regs.as_mut() }) else { return };
+        let m = hook.1.memory();
+        let write = |at: usize, what: &[u8]| {
+            // SAFETY: the gearbox and engine that this very update is about.
+            unsafe { m.write(at, what) };
+        };
+        let gas = hook.0.update(&|at, out| m.read(at, out), &write, regs.rcx as usize, regs.rbx as usize, regs.xmm_f32(1));
+        if let Some(gas) = gas {
+            regs.set_xmm_f32(1, gas);
+        }
+    });
+}
+
 struct Launch {
+    switches: [Option<ConfigId>; 2],
     game: Arc<Real>,
     script: Mutex<Script>,
     /// What to draw, and when it was made: without the game's rounds (a menu, loading) nothing stays on the screen.
@@ -87,18 +124,34 @@ impl NativeMod for Launch {
             host.toast("Launch control needs GTA VI 1.0.2.1", 8_000);
             return Err("this isn't game version 1.0.2.1".into());
         }
-        let game = Arc::new(Real { host, arrows: AtomicBool::new(false), keys: [const { AtomicBool::new(false) }; 2], pad: AtomicU32::new(0) });
+        let both: &'static (Hook, Host) = Box::leak(Box::new((Hook::default(), host)));
+        // SAFETY: the start of the gearbox update of this version, checked by PengVIn against these bytes.
+        let on = unsafe { host.hooks().stage_entry(host.title_base() + UPDATE, &UPDATE_BYTES, Some(before), None, std::ptr::from_ref(both) as usize, None) };
+        host.log(LogLevel::Info, if on { "gearbox update hooked" } else { "the gearbox update can't be hooked, holding the revs from the script round only" });
+        let c = host.config();
+        let switches = [
+            c.register_bool("on", "Launch control", "Stop, hold the handbrake, brake and gas: the revs lock. D-pad left and right set them", true, None, 0),
+            c.register_bool("panel", "Show the rpm", "The small panel while the revs are held", true, None, 0),
+        ];
+        let game = Arc::new(Real { hook: &both.0, on: AtomicBool::new(on), host, arrows: AtomicBool::new(false), keys: [const { AtomicBool::new(false) }; 2], pad: AtomicU32::new(0) });
         let script = Script::new(game.clone(), &PathBuf::from(host.data_dir()).join("launch_control.json"))?;
-        Ok(Launch { game, script: Mutex::new(script), marks: Mutex::new((Vec::new(), Instant::now())), screen: [1920.0f32, 1080.0].map(|v| AtomicU32::new(v.to_bits())) })
+        Ok(Launch { switches, game, script: Mutex::new(script), marks: Mutex::new((Vec::new(), Instant::now())), screen: [1920.0f32, 1080.0].map(|v| AtomicU32::new(v.to_bits())) })
     }
 
     fn tick(&self, _: u32, dt: f64, player_ready: bool) {
         if !player_ready || !self.game.host.natives().on_script_thread() {
             return;
         }
+        let c = self.game.host.config();
+        let [on, panel] = self.switches.map(|id| id.is_none_or(|id| c.get_bool(id)));
+        if !on {
+            lock(&self.script).rest();
+            lock(&self.marks).0.clear();
+            return;
+        }
         let [w, h] = [0, 1].map(|i| f32::from_bits(self.screen[i].load(Relaxed)));
         let marks = lock(&self.script).round(dt, (w, h));
-        *lock(&self.marks) = (marks, Instant::now());
+        *lock(&self.marks) = (if panel { marks } else { Vec::new() }, Instant::now());
     }
 
     fn overlay(&self, s: &Overlay) {
