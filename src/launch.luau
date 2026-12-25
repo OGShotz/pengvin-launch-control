@@ -1,4 +1,4 @@
--- launch_control.luau 2.0: launch control for cars (GTA VI 1.0.2.1, offline story mode). Ours.
+-- launch_control.luau 2.1: launch control for cars (GTA VI 1.0.2.1, offline story mode). Ours.
 --
 -- Stopped, hold the handbrake + brake + gas for a moment: it arms and locks the revs at your launch rpm.
 -- D-pad right / left (or the right / left arrow key) moves that rpm 1,000 at a time, from just
@@ -335,4 +335,4 @@ vise.on_unload(function()
     engine("free")
     save()
 end)
-log("2.0 loaded: stopped, hold handbrake + brake + gas. D-pad or arrows left / right set the rpm. Let go of the handbrake to launch")
+log("loaded: stopped, hold handbrake + brake + gas. D-pad or arrows left / right set the rpm. Let go of the handbrake to launch")

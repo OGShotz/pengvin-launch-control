@@ -197,6 +197,7 @@ fn the_finished_mod_loads_and_launches() {
     go(1.0, 1.0, 0.0, false);
     assert!(game().0.speed > 4.0 && game().0.clutch() && DRAWN.lock().unwrap().is_empty() && !right(true));
     go(7.0, 1.0, 0.0, false);
+    right(false);
     // switched off in the settings, in the middle of it
     go(9.0, 0.0, 1.0, false);
     game().0.to_gear(1);
