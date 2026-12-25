@@ -2,8 +2,6 @@
 
 Launch control for cars in GTA VI's story mode, in **PengVIn on Linux**. It locks the revs at whatever rpm you set, and launches when you let go of the handbrake.
 
-> **New, and not tried in the real game on Linux yet.** It has been tried in a pretend game, with the finished file.
-
 ## Install
 
 Close the game, open a terminal (**Konsole** on KDE and the Steam Deck's desktop) and paste this:
