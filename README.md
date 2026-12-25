@@ -23,7 +23,7 @@ You need PengVIn 0.3.0 or newer, GTA VI 1.0.2.1 and a Linux with glibc 2.35 or n
 
 1. Stop, and hold the **handbrake, brake and gas** together for a moment. The revs lock, and a small panel shows the rpm.
 2. Let go of the brake. Keep the gas and the handbrake.
-3. **D-pad right** raises the rpm and **D-pad left** lowers it, 1,000 at a time. On a keyboard: the right and left arrow keys. It goes from just above idle up to the redline, and each car keeps its own.
+3. **D-pad right** raises the rpm and **D-pad left** lowers it, 500 at a time. Hold it to go on. On a keyboard: the right and left arrow keys. It goes from just above idle up to the redline, and each car keeps its own.
 4. **Let go of the handbrake** to launch.
 
 While the tyres spin the gas is eased, until second gear. It learns each car's first gear the first few times you pull away. It also shows your 0-60 mph and quarter mile times.
@@ -36,6 +36,7 @@ If it doesn't work, open an [issue](../../issues) with the mod's log from `<your
 
 ## Versions
 
+- **2.1.1:** one press is 500 rpm.
 - **2.1.0:** 2.0.0 never started on Linux: it took every car for something else. Fixed. The revs are now held from inside the game's gearbox update too, and there are switches in the settings.
 - **2.0.0:** the first one.
 

@@ -167,14 +167,14 @@ fn the_revs_stay_where_they_are_set() {
         locked(5000.0, &mut d);
         assert!(d.sim.h().kept);
         for (dir, seconds, wants, rpm) in [
-            (1, 0.05, "6,000 rpm", 6000.0),
+            (1, 0.05, "5,500 rpm", 5500.0),
             (-1, 0.05, "5,000 rpm", 5000.0),
-            (-1, 0.05, "4,000 rpm", 4000.0),
-            (1, 0.9, "7,000 rpm", 7000.0), // held: one at once, two more after half a second
+            (-1, 0.05, "4,500 rpm", 4500.0),
+            (1, 0.9, "6,500 rpm", 6500.0), // held: one at once, three more after half a second
             (1, 5.0, "8,800 rpm", RED),
-            (-1, 0.05, "8,000 rpm", 8000.0),
+            (-1, 0.05, "8,500 rpm", 8500.0),
             (-1, 5.0, "1,100 rpm", 1100.0),
-            (1, 0.05, "2,000 rpm", 2000.0),
+            (1, 0.05, "1,500 rpm", 1500.0),
         ] {
             d.press(dir, seconds);
             assert_eq!(d.shown().as_deref(), Some(wants));
@@ -187,7 +187,7 @@ fn the_revs_stay_where_they_are_set() {
 #[test]
 fn it_launches_from_there() {
     let mut d = Drive::new("launch");
-    for (tries, want) in [(0, 5000.0), (2, 7000.0)] {
+    for (tries, want) in [(0, 5000.0), (4, 7000.0)] {
         d.arm();
         for _ in 0..tries {
             d.press(1, 0.05);
@@ -227,12 +227,12 @@ fn each_car_keeps_its_own_also_after_a_restart() {
     d.script.end();
     d.script = Script::new(d.sim.clone(), &d.keeps).unwrap();
     d.arm();
-    assert_eq!(d.shown().as_deref(), Some("4,000 rpm"));
+    assert_eq!(d.shown().as_deref(), Some("4,500 rpm"));
     d.go(0.2, 0.0, 0.0, false);
     d.sim.h().car = [3, 4];
     d.sim.h().model = 77;
     d.arm();
-    assert_eq!(d.shown().as_deref(), Some("6,000 rpm"));
+    assert_eq!(d.shown().as_deref(), Some("5,500 rpm"));
 }
 
 #[test]
@@ -311,7 +311,7 @@ fn the_gearbox_update_is_enough() {
         assert_eq!(d.shown().as_deref(), Some("5,000 rpm"), "{broken}: {:?}", d.sim.h().log);
         d.press(1, 0.05);
         d.go(0.8, 1.0, 0.0, true);
-        assert!((d.rpm() - 6000.0).abs() < 200.0 && !d.sim.w().clutch(), "{broken}: {}", d.rpm());
+        assert!((d.rpm() - 5500.0).abs() < 200.0 && !d.sim.w().clutch(), "{broken}: {}", d.rpm());
         d.go(1.0, 1.0, 0.0, false);
         assert!(d.sim.w().clutch() && d.sim.w().speed > 4.0 && d.logged("launch from") == 1, "{broken}: {}", d.sim.w().speed);
         d.go(6.0, 1.0, 0.0, false);

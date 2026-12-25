@@ -1,5 +1,5 @@
 name = "Launch Control"
-version = "2.1.0"
+version = "2.1.1"
 author = "OGShotz"
 description = "Locks the revs at the rpm you set, and launches when you let go of the handbrake."
 library = "liblaunchcontrol.so"

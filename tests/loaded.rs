@@ -184,8 +184,8 @@ fn the_finished_mod_loads_and_launches() {
     go(0.1, 1.0, 0.0, true);
     right(false);
     go(0.1, 1.0, 0.0, true);
-    assert!(shown("6,000 rpm"));
-    for (button, wants) in [(1 << 8, "5,000 rpm"), (1 << 8, "4,000 rpm"), (1 << 9, "5,000 rpm"), (1 << 9, "6,000 rpm"), (1 << 9, "7,000 rpm")] {
+    assert!(shown("5,500 rpm"));
+    for (button, wants) in [(1 << 8, "5,000 rpm"), (1 << 8, "4,500 rpm"), (1 << 9, "5,000 rpm"), (1 << 9, "5,500 rpm"), (1 << 9, "6,000 rpm")] {
         assert_eq!(dpad(button | 4), button, "only left and right are kept");
         go(0.1, 1.0, 0.0, true);
         dpad(0);
@@ -193,7 +193,7 @@ fn the_finished_mod_loads_and_launches() {
         assert!(shown(wants), "{wants}: {:?}", DRAWN.lock().unwrap());
     }
     go(0.5, 1.0, 0.0, true);
-    assert!((game().0.rpm() - 7000.0).abs() < 100.0);
+    assert!((game().0.rpm() - 6000.0).abs() < 100.0);
     go(1.0, 1.0, 0.0, false);
     assert!(game().0.speed > 4.0 && game().0.clutch() && DRAWN.lock().unwrap().is_empty() && !right(true));
     go(7.0, 1.0, 0.0, false);
@@ -202,7 +202,7 @@ fn the_finished_mod_loads_and_launches() {
     go(9.0, 0.0, 1.0, false);
     game().0.to_gear(1);
     go(1.5, 1.0, 1.0, true);
-    assert!(!game().0.clutch() && shown("7,000 rpm"));
+    assert!(!game().0.clutch() && shown("6,000 rpm"));
     SWITCHES[1].store(false, SeqCst);
     go(0.1, 1.0, 1.0, true);
     assert!(!game().0.clutch() && DRAWN.lock().unwrap().is_empty());
@@ -214,5 +214,5 @@ fn the_finished_mod_loads_and_launches() {
     unsafe { back.shutdown.unwrap()(back.user) };
     assert!(LOG.lock().unwrap().iter().any(|l| l.contains("launch from ")));
     assert!(!LOG.lock().unwrap().iter().any(|l| l.contains("off now") || l.contains("traceback")));
-    assert!(std::fs::read_to_string(data.join("launch_control.json")).unwrap().contains("\"7000\""));
+    assert!(std::fs::read_to_string(data.join("launch_control.json")).unwrap().contains("\"6000\""));
 }
